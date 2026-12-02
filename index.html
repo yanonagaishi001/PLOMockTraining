@@ -137,7 +137,6 @@
   .lvl-btn[data-lvl="2"].selected{background:#b45f06;color:#fff;}
   .lvl-btn[data-lvl="3"].selected{background:#a52621;color:#fff;}
   .lvl-btn:focus-visible{outline:2px solid var(--ink);outline-offset:-4px;}
-  body.train-whole .level-row{display:none;}
   .settings-row{
     display:flex;
     gap:22px;
@@ -572,6 +571,7 @@
   #tutorial{display:none;}
   body.view-tut #tutorial{display:block;}
   body.view-tut #ploMenu, body.view-tut #hubHome{display:none;}
+  body.view-tut .fb{display:none;}
   #tutorial .back-link{margin:0 0 10px -4px;}
   .tut-card{background:var(--surface);border:1px solid var(--rule);border-top:4px solid #d9a21b;border-radius:6px;padding:20px;}
   .tut-step{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:0 0 4px;}
@@ -754,7 +754,7 @@
         <span class="fb-status" id="fbStatus" role="status"></span>
       </div>
     </section>
-    <p class="ver">Site version: 1 Dec, no caption</p>
+    <p class="ver">Site version: 2 Dec, quiz levels</p>
   </main>
 </div>
 <div class="wrap">
@@ -764,7 +764,7 @@
       <button class="linkbtn back-link" id="backHub" type="button">&lsaquo; Pot Limit Omaha</button>
       <h1>PLO Pot Trainer</h1>
       <p>Practice announcing the count.</p>
-      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button><span class="ver-inline">Build 1 Dec no caption</span></p>
+      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button><span class="ver-inline">Build 2 Dec quiz levels</span></p>
     </div>
     <div class="scoreboard">
       <div class="streak" id="streakVal">Streak 0</div>
@@ -1538,6 +1538,169 @@ function generateWholeHandScenario(stake, opts){
   };
 }
 
+
+// ---- Training levels (Whole Hand) ----
+// One street where the action is planned: the first bet is a small, non-pot bet, then exactly plan.pots pot-size bets.
+function simulateStreetPlan(stake, order, startingPot, roleOf, plan, priorStreetsUsed, effStack, phase){
+  const need = 1 + plan.pots;
+  const contributions = new Array(8).fill(0);
+  let pot = startingPot, currentBet = 0;
+  const folded = new Set(), log = [];
+  const streetCap = Math.max(0, Math.min(...order.map(s => effStack - priorStreetsUsed[s])));
+  let raisesSoFar = 0, liveCount = order.length, broken = false;
+  const livePositions = new Set(order.map((_,i)=>i));
+  let actedSince = new Set(), posPointer = 0, guard = 0;
+  const N = order.length;
+  while(liveCount > 1 && guard < 80){
+    guard++;
+    const pos = posPointer % N; posPointer++;
+    if(!livePositions.has(pos)) continue;
+    if(actedSince.has(pos)) break;
+    const seatIdx = order[pos];
+    const toCall = currentBet - contributions[seatIdx];
+    const remaining = streetCap - contributions[seatIdx];
+    const canRaise = raisesSoFar < 3 && (remaining - toCall) >= stake.bb;
+    const wouldClose = (actedSince.size + 1) >= liveCount;
+    const planOpen = raisesSoFar < need;
+    const r = Math.random();
+    let action;
+    if(toCall === 0){
+      action = (planOpen && canRaise && (r < 0.45 || wouldClose)) ? 'raise' : 'check';
+    } else if(planOpen){
+      if(canRaise && (r < 0.6 || wouldClose)) action = 'raise';
+      else if(r < 0.72 && liveCount > 2) action = 'fold';
+      else action = 'call';
+    } else {
+      action = (r < 0.3 && liveCount > 2) ? 'fold' : 'call';
+    }
+    if(action === 'fold'){
+      folded.add(seatIdx); livePositions.delete(pos); liveCount--; actedSince.add(pos);
+      log.push({seat:seatIdx, role:roleOf(seatIdx), text:'folds', kind:'fold', amount:null});
+    } else if(action === 'check'){
+      actedSince.add(pos);
+      log.push({seat:seatIdx, role:roleOf(seatIdx), text:'checks', kind:'check', amount:null});
+    } else if(action === 'call'){
+      actedSince.add(pos);
+      contributions[seatIdx] += toCall; pot += toCall;
+      log.push({seat:seatIdx, role:roleOf(seatIdx), text:`calls <b>$${toCall}</b>`, kind:'call', amount:contributions[seatIdx]});
+    } else {
+      const alreadyInBefore = contributions[seatIdx];
+      const lastBetBefore = currentBet;
+      const potBeforeThis = pot;
+      const maxTotal = potBeforeThis + 2*toCall;
+      const minTotal = toCall + stake.bb;
+      const stackCeiling = streetCap - alreadyInBefore;
+      const first = raisesSoFar === 0;
+      const factor = first ? [0.12,0.15,0.2,0.25,0.33][rnd(5)] : 1;
+      let totalPutIn = roundToStake(factor*maxTotal, stake);
+      if(totalPutIn < minTotal) totalPutIn = minTotal;
+      if(totalPutIn > stackCeiling) totalPutIn = stackCeiling;
+      const potted = totalPutIn === maxTotal;
+      if(first ? potted : !potted) broken = true;
+      contributions[seatIdx] += totalPutIn; pot += totalPutIn;
+      currentBet = contributions[seatIdx];
+      raisesSoFar++;
+      actedSince = new Set([pos]);
+      const verb = alreadyInBefore===0 && lastBetBefore===0 ? 'bets' : 'raises to';
+      const entry = {seat:seatIdx, role:roleOf(seatIdx), text:`${verb} <b>$${currentBet}</b>`, kind:'raise', amount:contributions[seatIdx], potted, phase:phase};
+      if(potted){
+        entry.quiz = true;
+        entry.callHero = lastBetBefore - alreadyInBefore;
+        entry.potBeforeHero = potBeforeThis;
+        entry.lastBet = lastBetBefore;
+        entry.alreadyIn = alreadyInBefore;
+        entry.trails = potBeforeThis - lastBetBefore - alreadyInBefore;
+        entry.correctPutIn = alreadyInBefore + totalPutIn;
+        entry.newMoneyThisAction = totalPutIn;
+      }
+      log.push(entry);
+    }
+  }
+  return { log, contributions, folded, pot, ok: !broken && raisesSoFar === need && liveCount >= 2 };
+}
+
+// Beginner: 1 pot preflop, small bet then 1 pot on the flop, stop at the turn.
+// Intermediate: 2 pots preflop, small bet then 1 pot on the flop and on the turn, stop at the river.
+// Advanced: 3 pots preflop, small bet then 2 pots on the flop and on the turn, stop at the river.
+// Each level lists what it wants first, then what it settles for if the pot cap (or the table rules) makes that impossible.
+// 'streets' = pot-size bets on the flop, then the turn.
+const TRAIN_LEVELS = {
+  1:{pre:1, ladder:[[1]]},
+  2:{pre:2, ladder:[[1,1],[1]]},
+  3:{pre:3, ladder:[[2,2],[2,1],[1,2],[1,1],[2],[1]]}
+};
+// Largest total pot in training, as a multiple of the big blind. 1500 x $2 = $3,000 for 2/2.
+const TRAIN_POT_CAP_BB = 1500;
+function buildLevelRest(stake, pre, cfg){
+  const effStack = pre.effStack;
+  let log = pre.log.slice();
+  const folded = new Set(pre.folded);
+  let live = [];
+  for(let i=0;i<8;i++) if(!folded.has(i)) live.push(i);
+  let pot = pre.pot;
+  const used = pre.contributions.slice();
+  const names = ['FLOP','TURN','RIVER'];
+  for(let si=0; si<cfg.streets.length; si++){
+    const name = names[si];
+    const order = [];
+    for(let k=1;k<=8;k++){
+      const seat = mod8(pre.buttonIdx+k);
+      if(live.includes(seat) && !(pre.allInSeats||[]).includes(seat)) order.push(seat);
+    }
+    if(order.length < 2) return null;
+    log.push(makePotQuiz(used, folded, pre.allInSeats, `On the ${name.toLowerCase()}, how much is in the pot?`));
+    log.push({info:true, street:true, streetName:name, potTotal:pot, text:name, hidePot:true});
+    let res = null;
+    for(let t=0;t<60;t++){
+      const r = simulateStreetPlan(stake, order, pot, pre.roleOf, {pots:cfg.streets[si]}, used, effStack, name.toLowerCase());
+      if(r.ok){ res = r; break; }
+    }
+    if(!res) return null;
+    log = log.concat(res.log);
+    res.folded.forEach(x=>folded.add(x));
+    live = live.filter(x=>!res.folded.has(x));
+    pot = res.pot;
+    for(let i=0;i<8;i++) used[i] += res.contributions[i];
+  }
+  const next = names[cfg.streets.length];
+  log.push(makePotQuiz(used, folded, pre.allInSeats, `On the ${next.toLowerCase()}, how much is in the pot?`));
+  log.push({info:true, street:true, streetName:next, potTotal:pot, text:next, hidePot:true});
+  return {
+    stake, buttonIdx:pre.buttonIdx, sbIdx:pre.sbIdx, bbIdx:pre.bbIdx, straddleIdx:pre.straddleIdx, dblStraddleIdx:pre.dblStraddleIdx,
+    willStraddle:pre.willStraddle, willDblStraddle:pre.willDblStraddle,
+    log, folded, roleOf: pre.roleOf, effStack,
+    totalPot: used.reduce((a,v)=>a+v,0)
+  };
+}
+// Stacks are never shown on the table. Pot-size bets multiply the pot quickly, so Intermediate and Advanced
+// use deeper stacks than a normal game so the planned pots can all fit.
+function levelStack(stake, level){
+  if(level === 3) return roundToStake(stake.bb * 400000, stake);
+  if(level === 2) return Math.max(drawEffStack(stake), drawEffStack(stake), drawEffStack(stake));
+  return drawEffStack(stake);
+}
+function generateLevelScenario(stake, level, opts){
+  const def = TRAIN_LEVELS[level] || TRAIN_LEVELS[1];
+  // a straddle uses up one of the three preflop raises, a double straddle two
+  const preTarget = Math.min(def.pre, 3 - (opts && opts.doubleStraddle ? 2 : (opts && opts.straddle ? 1 : 0)));
+  const cap = stake.bb * TRAIN_POT_CAP_BB;
+  for(let r = 0; r < def.ladder.length; r++){
+    const cfg = {pre:preTarget, streets:def.ladder[r]};
+    for(let t = 0; t < 90; t++){
+      const pre = dealPreflop(stake, opts, ()=>levelStack(stake, level), true);
+      if(pre.log.filter(e=>e.quiz && !e.potQuiz).length !== preTarget) continue;
+      const sc = buildLevelRest(stake, pre, cfg);
+      if(sc && sc.totalPot <= cap){ sc.levelRung = r; return sc; }
+    }
+  }
+  // last resort: the ordinary whole hand
+  for(let t = 0; t < 60; t++){
+    const sc = generateWholeHandScenario(stake, opts);
+    if(sc.totalPot <= cap) return sc;
+  }
+  return generateWholeHandScenario(stake, opts);
+}
+
 function seatPos(i, rx, ry){
   const angle = (-90 + i*45) * Math.PI/180;
   return { x: 50 + rx*Math.cos(angle), y: 50 + ry*Math.sin(angle) };
@@ -1575,7 +1738,7 @@ function renderSeatsBase(sc){
     seatDivBySeat[i] = div;
     if(sc.preflopFolded && sc.preflopFolded.has(i)){
       div.classList.add('folded');
-      div.querySelector('.status').textContent = 'folded pre-flop';
+      div.querySelector('.status').textContent = 'folded preflop';
     }
   }
 }
@@ -1911,7 +2074,7 @@ function dealHand(prebuilt){
   } else if(currentStreet === 'whole'){
     const straddleOn = document.getElementById('straddleToggle').checked;
     const dblStraddleOn = document.getElementById('doubleStraddleToggle').checked;
-    scenario = generateWholeHandScenario(currentStake, {straddle:straddleOn, doubleStraddle:dblStraddleOn, allIn:document.getElementById('allInToggle').checked});
+    scenario = generateLevelScenario(currentStake, trainLevel, {straddle:straddleOn, doubleStraddle:dblStraddleOn, allIn:document.getElementById('allInToggle').checked});
   } else {
     const straddleOn = document.getElementById('straddleToggle').checked;
     const dblStraddleOn = document.getElementById('doubleStraddleToggle').checked;
@@ -2176,11 +2339,11 @@ const PERFECT_NEEDED = 5;
 // "pots" = pot-size bets asked on one street. ok() checks the whole hand.
 const LEVELS = {
   beginner:     {title:'Beginner',     hands:5, straddle:0,   dbl:0,    allIn:0,   ok:s=>s.max <= 1 && s.sum >= 2,
-    intro:'You will be quizzed on 5 whole hands.'},
+    intro:'You will be quizzed on 5 hands.'},
   intermediate: {title:'Intermediate', hands:5, straddle:0.2, dbl:0,    allIn:0.5, ok:s=>s.max <= 2 && s.sum >= 3,
-    intro:'You will be quizzed on 5 whole hands.'},
+    intro:'You will be quizzed on 5 hands.'},
   advanced:     {title:'Advanced',     hands:5, straddle:0.3, dbl:0.25, allIn:0.6, ok:s=>s.max <= 3 && s.n3 <= 1 && s.sum >= 4 && s.sum <= 6 && s.n2 >= 1,
-    intro:'You will be quizzed on 5 whole hands.'}
+    intro:'You will be quizzed on 5 hands.'}
 };
 let PROG = {beginner:0, intermediate:0, advanced:0};
 function loadProg(){
@@ -2213,22 +2376,14 @@ function renderLevels(){
     }
   });
 }
+// Quiz levels use the same hand shapes as the training levels (see TRAIN_LEVELS) and the same total pot cap.
 function levelHand(mode, stake){
   const L = LEVELS[mode];
-  let last = null;
-  for(let tries = 0; tries < 300; tries++){
-    const straddle = Math.random() < L.straddle;
-    const dbl = straddle && Math.random() < L.dbl;
-    const allIn = Math.random() < L.allIn;
-    const sc = generateWholeHandScenario(stake, {straddle:straddle, doubleStraddle:dbl, allIn:allIn});
-    const cnt = {};
-    sc.log.forEach(e=>{ if(e.quiz && !e.potQuiz) cnt[e.phase] = (cnt[e.phase] || 0) + 1; });
-    const v = Object.values(cnt);
-    const st = {max:Math.max(0, ...v), sum:v.reduce((a,b)=>a + b, 0), n3:v.filter(x=>x >= 3).length, n2:v.filter(x=>x >= 2).length};
-    last = {sc, stake, straddle:!!sc.willStraddle, dbl:!!sc.willDblStraddle, allIn: sc.log.some(e=>e.allIn)};
-    if(L.ok(st)) return last;
-  }
-  return last;
+  const straddle = Math.random() < L.straddle;
+  const dbl = straddle && Math.random() < L.dbl;
+  const allIn = Math.random() < L.allIn;
+  const sc = generateLevelScenario(stake, LEVEL_ORDER.indexOf(mode) + 1, {straddle:straddle, doubleStraddle:dbl, allIn:allIn});
+  return {sc, stake, straddle:!!sc.willStraddle, dbl:!!sc.willDblStraddle, allIn: sc.log.some(e=>e.allIn)};
 }
 
 function randomQuizHand(straddleWanted){
@@ -2527,12 +2682,12 @@ function tutTable(o){
   g+=`<ellipse cx="${cx}" cy="${cy}" rx="132" ry="90" fill="#17483a" stroke="#0f3328" stroke-width="5"/>`;
   const chip=(x,y,amt,role,faded)=>`<g opacity="${faded?0.55:1}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="19" fill="${RING[role]}"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="14.5" fill="#ff4d6d" stroke="#fff" stroke-width="2" stroke-dasharray="5 3"/><text x="${x.toFixed(1)}" y="${(y+4).toFixed(1)}" text-anchor="middle" font-size="${String(amt).length>3?10:12}" font-weight="700" fill="#fff">$${amt}</text></g>`;
   if(o.mid){
-    g+=`<g><rect x="${cx-48}" y="${cy-15}" width="96" height="30" rx="15" fill="${RING.trail}"/><text x="${cx}" y="${cy+5}" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">Middle $${o.mid}</text></g>`;
+    g+=`<g><rect x="${cx-48}" y="${cy-15}" width="96" height="30" rx="15" fill="${RING.trail}"/><text x="${cx}" y="${cy+5}" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">Pot $${o.mid}</text></g>`;
   }
   Object.keys(o.chips||{}).forEach(k=>{ const i=+k-1, c=o.chips[k]; const [x,y]=pos(i,0.64); g+=chip(x,y,c.amt,c.role,c.folded); });
   const tag=(x,y,t,fill)=>{ const w=t.length<=2?30:(t.length===3?36:38); return `<rect x="${(x-w/2).toFixed(1)}" y="${(y-9).toFixed(1)}" width="${w}" height="18" rx="3" fill="${fill}" stroke="#c9c9c9"/><text x="${x.toFixed(1)}" y="${(y+4).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#1a1a1a">${t}</text>`; };
   for(let i=0;i<8;i++){
-    const [x,y,a]=pos(i,1.0), seat=i+1, isPot=(o.pot===seat), folded=(o.chips&&o.chips[seat]&&o.chips[seat].folded);
+    const [x,y,a]=pos(i,1.0), seat=i+1, isPot=(o.pot===seat), folded=((o.chips&&o.chips[seat]&&o.chips[seat].folded)||(o.foldedSeats&&o.foldedSeats.indexOf(seat)>-1));
     g+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="15" fill="${isPot?'#f7c948':'#fff'}" stroke="#1a1a1a" stroke-width="2" opacity="${folded?0.55:1}"/>`;
     g+=`<text x="${x.toFixed(1)}" y="${(y+5).toFixed(1)}" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a" opacity="${folded?0.55:1}">${seat}</text>`;
     let tx=x+26*Math.cos(a), ty=y+24*Math.sin(a);
@@ -2550,11 +2705,11 @@ function tutTable(o){
 }
 
 const TUT = [
-  {t:"Dealer's responsibility when dealing Pot Limit Omaha",
-   html:`<p>In Pot Limit Omaha, a player can bet or raise up to the size of the pot. When a player says <b>pot</b>, it is the dealer's responsibility to announce the correct amount.</p>
+  {t:"Dealing Pot Limit Omaha",
+   html:`<p>In Pot Limit Omaha, a player can bet or raise up to the size of the pot.</p>
          <p>In this tutorial, we will go over how to calculate the pot step by step.</p>`},
-  {t:'Three things to find',
-   html:`<p>Look at the table. Find these three things and add them up.</p>`,
+  {t:'How to Calculate the Pot',
+   html:``,
    visual:`<div class="tv">
        <div class="tv-cap">Example: the blinds are in</div>
        <svg class="tv-svg" viewBox="0 0 340 256" role="img" aria-label="Table with eight seats. Seat 8 is the button, seat 1 the small blind with $5, seat 2 the big blind with $5."><ellipse cx="170" cy="128" rx="132" ry="90" fill="#17483a" stroke="#0f3328" stroke-width="5"/><circle cx="170.0" cy="72.8" r="15" fill="#ff4d6d" stroke="#fff" stroke-width="3" stroke-dasharray="5 3"/><text x="170.0" y="77.8" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">$5</text><rect x="145.0" y="91.8" width="50" height="18" rx="3" fill="#e3e6ea"/><text x="170.0" y="104.8" text-anchor="middle" font-size="12" font-weight="700" fill="#1a1a1a">Trails</text><circle cx="227.3" cy="89.0" r="15" fill="#ff4d6d" stroke="#fff" stroke-width="3" stroke-dasharray="5 3"/><text x="227.3" y="94.0" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">$5</text><rect x="196.3" y="108.0" width="62" height="18" rx="3" fill="#f7c948"/><text x="227.3" y="121.0" text-anchor="middle" font-size="12" font-weight="700" fill="#1a1a1a">Last bet</text><circle cx="170.0" cy="36.0" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="170.0" y="41.0" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">1</text><rect x="189.0" y="27.0" width="30" height="18" rx="3" fill="#fff" stroke="#ccc"/><text x="204.0" y="40.0" text-anchor="middle" font-size="12" font-weight="700" fill="#1a1a1a">SB</text><circle cx="265.5" cy="62.9" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="265.5" y="67.9" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">2</text><rect x="280.8" y="31.0" width="30" height="18" rx="3" fill="#fff" stroke="#ccc"/><text x="295.8" y="44.0" text-anchor="middle" font-size="12" font-weight="700" fill="#1a1a1a">BB</text><circle cx="305.0" cy="128.0" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="305.0" y="133.0" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">3</text><circle cx="265.5" cy="193.1" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="265.5" y="198.1" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">4</text><circle cx="170.0" cy="220.0" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="170.0" y="225.0" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">5</text><circle cx="74.5" cy="193.1" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="74.5" y="198.1" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">6</text><circle cx="35.0" cy="128.0" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="35.0" y="133.0" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">7</text><circle cx="74.5" cy="62.9" r="15" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="74.5" y="67.9" text-anchor="middle" font-size="14" font-weight="600" fill="#1a1a1a">8</text><rect x="26.2" y="31.0" width="36" height="18" rx="3" fill="#fff" stroke="#ccc"/><text x="44.2" y="44.0" text-anchor="middle" font-size="12" font-weight="700" fill="#1a1a1a">BTN</text></svg>
@@ -2567,41 +2722,35 @@ const TUT = [
        <div class="tv-eq">3 × $5 + $5 = $20</div>
      </div>`,
    html2:`<ul class="tut-list">
-           <li><b>Last bet:</b> the biggest bet on the table.</li>
-           <li><b>Trails:</b> all the other money in the pot, including folded chips and the middle pot.</li>
-           <li><b>The math:</b> 3 × last bet + trails.</li>
+           <li><b>Last bet</b> (the biggest bet)</li>
+           <li><b>Trails:</b> all the other money in the pot</li>
+           <li><b>The math:</b> (3 times the last bet) plus trails.</li>
          </ul>`},
-  {t:'Example 1: the first player pots before the flop',
-   html:`<p>Seat 3 acts first. Seats 1 and 2 posted the blinds. Seat 3 says <b>pot</b>.</p>`,
+  {t:'Example 1: Player bets pot on preflop',
+   html:`<p>Seat 1 is the small blind and seat 2 is the big blind. Seat 3 bets pot.</p>`,
    table:{pot:3,alt:'Seat 3 pots. Seat 1 has $5 and seat 2 has $5.',chips:{1:{amt:5,role:'trail'},2:{amt:5,role:'last'}}},
    calc:`3 × $5 + $5 = <b>$20</b><small>Last bet $5 (the big blind). Trails $5 (the small blind).</small>`,
-   after:`<p>Seat 3 puts in $20. Check it: the pot is $10, Seat 3 calls $5 to make it $15, then raises $15. That is $5 + $15 = $20.</p>`},
-  {t:'Example 2: the next player pots again',
-   html:`<p>Seat 4 says <b>pot</b>. Seat 3's $20 is now the last bet.</p>`,
-   table:{pot:4,alt:'Seat 4 pots. Seat 1 $5, seat 2 $5, seat 3 $20.',chips:{1:{amt:5,role:'trail'},2:{amt:5,role:'trail'},3:{amt:20,role:'last'}}},
-   calc:`3 × $20 + $10 = <b>$70</b><small>Last bet $20. Trails $5 + $5 = $10.</small>`,
-   after:`<p>Seat 4 puts in $70.</p>`},
-  {t:'Example 3: a player who already has chips in',
-   html:`<p>Seat 1 (the small blind) says <b>pot</b>. Seat 1 already has $5 in front of them. That $5 is theirs, so it is not trails. It is still part of the total.</p>`,
-   table:{pot:1,legend:['last','trail','you'],alt:'Seat 1 pots. Seat 1 has $5, seat 2 $5, seat 3 $20, seat 4 $70.',chips:{1:{amt:5,role:'you'},2:{amt:5,role:'trail'},3:{amt:20,role:'trail'},4:{amt:70,role:'last'}}},
-   calc:`3 × $70 + $25 = <b>$235</b><small>Last bet $70. Trails $5 + $20 = $25. The total already includes Seat 1's $5, so Seat 1 adds $230 in new chips.</small>`},
-  {t:'Counting the pot at the end of the round',
-   html:`<p>Now Seat 1 only calls $70 instead. Everyone else folds. The dealer is asked how much is in the pot, so every chip is added, including the chips from players who folded.</p>`,
-   table:{legend:['add'],alt:'Seat 1 called $70, seat 4 has $70, seat 3 folded with $20, seat 2 folded with $5.',chips:{1:{amt:70,role:'trail'},4:{amt:70,role:'trail'},3:{amt:20,role:'trail',folded:true},2:{amt:5,role:'trail',folded:true}}},
-   calc:`$70 + $70 + $20 + $5 = <b>$165</b><small>The pot going to the flop is $165.</small>`},
-  {t:'The next street uses the same rule',
-   html:`<p>On the flop the middle holds $165. Seat 1 bets the pot, so the bet is <b>$165</b>. Then Seat 4 says <b>pot</b>.</p>`,
-   table:{pot:4,mid:165,alt:'Flop. The middle has $165. Seat 1 bet $165. Seat 4 pots.',chips:{1:{amt:165,role:'last'}}},
-   calc:`3 × $165 + $165 = <b>$660</b><small>The $165 already in the middle counts as trails.</small>`,
-   after:`<p>Check it: the pot is $330, Seat 4 calls $165 to make it $495, then raises $495. That is $165 + $495 = $660.</p>`},
-  {t:'Quick checklist',
+   after:`<p>Seat 3 would bet <b>$20</b>.</p>`},
+  {t:'Example 2: Seat 1 bets pot',
+   html:`<p>Action is now on seat 1 who is the small blind. Seat 1's $5 does <b>NOT</b> count as part of the pot calculation.</p>`,
+   table:{pot:1,legend:['last','trail','you'],foldedSeats:[4,5,6,7,8],alt:'Seat 3 bet $20 and seat 4 folded. Seat 1 pots. Seat 1 has $5, seat 2 $5, seat 3 $20.',chips:{1:{amt:5,role:'you'},2:{amt:5,role:'trail'},3:{amt:20,role:'last'}}},
+   calc:`3 × $20 + $5 = <b>$65</b><small>Last bet $20. Trails $5 (the big blind). The total already includes Seat 1's $5, so Seat 1 adds $60 in new chips.</small>`,
+   after:`<p>Seat 1 would bet <b>$65</b>.</p>`},
+  {t:'Total of the pot going into the flop',
+   html:`<p>Seat 2 folds and seat 3 has called seat 1's $65. When the action is over, the pot equals whatever is in the pot.</p>`,
+   table:{legend:['add'],foldedSeats:[4,5,6,7,8],alt:'Seat 1 has $65, seat 3 has $65, seat 2 folded with $5.',chips:{1:{amt:65,role:'trail'},3:{amt:65,role:'trail'},2:{amt:5,role:'trail',folded:true}}},
+   calc:`$65 + $65 + $5 = <b>$135</b><small>The pot going to the flop is $135.</small>`},
+  {t:'Flop',
+   html:`<p>The flop is dealt and seat 1 bets pot. Then Seat 3 bets pot.</p>`,
+   table:{pot:3,mid:135,foldedSeats:[2,4,5,6,7,8],alt:'Flop. The pot in the middle is $135. Seat 1 bet $135. Seat 3 pots.',chips:{1:{amt:135,role:'last'}}},
+   calc:`3 × $135 + $135 = <b>$540</b><small>The $135 already in the middle counts as trails.</small>`,
+   after:`<p>Seat 3 would bet <b>$540</b>.</p>`},
+  {t:'Checklist',
    html:`<ul class="tut-list">
-           <li>Find the <b>last bet</b>, the largest bet in front of any player.</li>
-           <li>Add up the <b>trails</b>: the middle pot, folded chips, and every other bet. Leave out the last bet and the player's own chips.</li>
-           <li>The math = <b>3 × last bet + trails</b>.</li>
-           <li>The total includes chips the player already has in. New chips needed = total minus chips already in.</li>
-           <li>A short all-in is not the last bet. Its chips still go in trails.</li>
-           <li>No bet yet? A pot-size bet is the pot.</li>
+           <li>Find the <b>last bet</b> (the largest bet).</li>
+           <li>The math is (3 times the last bet) plus the trails.</li>
+           <li><b>Trails</b> is everything else in the pot. The last bet and the player's own chips are not included.</li>
+           <li>After the flop, the pot equals whatever is in the pot.</li>
          </ul>`, last:true}
 ];
 let tutIdx = 0;
