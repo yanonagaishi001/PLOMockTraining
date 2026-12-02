@@ -754,7 +754,7 @@
         <span class="fb-status" id="fbStatus" role="status"></span>
       </div>
     </section>
-    <p class="ver">Site version: 2 Dec, quiz levels</p>
+    <p class="ver">Site version: 2 Dec, beginner no timer</p>
   </main>
 </div>
 <div class="wrap">
@@ -764,7 +764,7 @@
       <button class="linkbtn back-link" id="backHub" type="button">&lsaquo; Pot Limit Omaha</button>
       <h1>PLO Pot Trainer</h1>
       <p>Practice announcing the count.</p>
-      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button><span class="ver-inline">Build 2 Dec quiz levels</span></p>
+      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button><span class="ver-inline">Build 2 Dec beginner no timer</span></p>
     </div>
     <div class="scoreboard">
       <div class="streak" id="streakVal">Streak 0</div>
@@ -785,7 +785,7 @@
     <h2>Pot Limit Omaha Quiz</h2>
     <p id="quizIntroText"></p>
     <ul>
-      <li>Each question has a 40 second timer. If time runs out, the answer counts as wrong.</li>
+      <li id="quizTimerLine">Each question has a 40 second timer. If time runs out, the answer counts as wrong.</li>
       <li>You will not see the answers until the end.</li>
       <li>At the end you get your accuracy, your speed and a list of what you missed.</li>
     </ul>
@@ -2127,7 +2127,8 @@ const TIME_LIMIT = 20000;
 const QUIZ_TIME_LIMIT = 40000;
 function timeLimit(){ return QZ ? QUIZ_TIME_LIMIT : TIME_LIMIT; }
 let timerHandle = null;
-function timerOn(){ return !!QZ || document.getElementById('timerToggle').getAttribute('aria-pressed') === 'true'; }
+// The Beginner quiz has no timer. Every other quiz uses the 40 second limit.
+function timerOn(){ if(QZ) return QZ.mode !== 'beginner'; return document.getElementById('timerToggle').getAttribute('aria-pressed') === 'true'; }
 function stopTimer(){
   if(timerHandle){ clearInterval(timerHandle); timerHandle = null; }
   const t = document.getElementById('timer');
@@ -2440,10 +2441,11 @@ function startQuiz(mode){
     ? LEVELS[mode].intro + ' Perfect runs so far: ' + PROG[mode] + ' of ' + PERFECT_NEEDED + '.'
     : QUIZ_INTRO[mode];
   document.querySelector('#quizIntro h2').textContent = QUIZ_TITLE[mode];
+  document.getElementById('quizTimerLine').textContent = mode === 'beginner' ? 'There is no timer. Take your time on each question.' : 'Each question has a 40 second timer. If time runs out, the answer counts as wrong.';
   document.body.classList.remove('view-hub');
   setQuizClasses('intro');
   document.querySelector('.nameplate .brand h1').textContent = QUIZ_TITLE[mode];
-  document.querySelector('.nameplate .brand p:not(.signed)').textContent = 'Graded on accuracy and speed.';
+  document.querySelector('.nameplate .brand p:not(.signed)').textContent = (mode === 'beginner') ? 'Graded on accuracy.' : 'Graded on accuracy and speed.';
   window.scrollTo(0, 0);
   track('open', {module:mode});
 }
