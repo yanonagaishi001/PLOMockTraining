@@ -754,7 +754,7 @@
         <span class="fb-status" id="fbStatus" role="status"></span>
       </div>
     </section>
-    <p class="ver">Site version: 15 Dec, same hands in training</p>
+    <p class="ver">Site version: 15 Dec, perfect run message</p>
   </main>
 </div>
 <div class="wrap">
@@ -764,7 +764,7 @@
       <button class="linkbtn back-link" id="backHub" type="button">&lsaquo; Pot Limit Omaha</button>
       <h1>PLO Pot Trainer</h1>
       <p>Practice announcing the count.</p>
-      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button><span class="ver-inline">Build 15 Dec same hands in training</span></p>
+      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button></p>
     </div>
     <div class="scoreboard">
       <div class="streak" id="streakVal">Streak 0</div>
@@ -2617,11 +2617,10 @@ function finishQuiz(){
     if(perfect){ PROG[QZ.mode] = before + 1; saveProg(); renderLevels(); }
     const n = PROG[QZ.mode], i = LEVEL_ORDER.indexOf(QZ.mode), next = LEVEL_ORDER[i + 1];
     let msg, cls = 'qr-banner';
-    if(perfect && n === PERFECT_NEEDED && next){ msg = `Perfect run. That is ${n} of ${PERFECT_NEEDED}. You unlocked the ${LEVELS[next].title} quiz.`; cls += ' good'; }
-    else if(perfect && n === PERFECT_NEEDED){ msg = `Perfect run. That is ${n} of ${PERFECT_NEEDED}. You have completed every level.`; cls += ' good'; }
-    else if(perfect){ msg = n > PERFECT_NEEDED ? `Perfect run. The ${L.title} level is already complete.` : `Perfect run. That is ${n} of ${PERFECT_NEEDED}${next ? ' toward unlocking ' + LEVELS[next].title : ''}.`; cls += ' good'; }
-    else { msg = `Not a perfect run, so it does not count. Perfect runs so far: ${n} of ${PERFECT_NEEDED}. Every question must be right.`; }
-    banner = `<div class="${cls}">${msg}</div>`;
+    if(perfect && n === PERFECT_NEEDED && next){ msg = `Perfect run! Good job. You unlocked the ${LEVELS[next].title} quiz.`; cls += ' good'; }
+    else if(perfect){ msg = 'Perfect run! Good job.'; cls += ' good'; }
+    else { msg = ''; }
+    banner = msg ? `<div class="${cls}">${msg}</div>` : '';
   }
   document.getElementById('quizResults').innerHTML = `
     <h2>Quiz complete</h2>
