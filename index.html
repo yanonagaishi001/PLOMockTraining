@@ -754,7 +754,7 @@
         <span class="fb-status" id="fbStatus" role="status"></span>
       </div>
     </section>
-    <p class="ver">Site version: 2 Dec, beginner no timer</p>
+    <p class="ver">Site version: 15 Dec, same hands in training</p>
   </main>
 </div>
 <div class="wrap">
@@ -764,7 +764,7 @@
       <button class="linkbtn back-link" id="backHub" type="button">&lsaquo; Pot Limit Omaha</button>
       <h1>PLO Pot Trainer</h1>
       <p>Practice announcing the count.</p>
-      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button><span class="ver-inline">Build 2 Dec beginner no timer</span></p>
+      <p class="signed"><span>Badge <span id="badgeShow"></span></span><button class="linkbtn" id="signOutBtn" type="button">Sign out</button><span class="ver-inline">Build 15 Dec same hands in training</span></p>
     </div>
     <div class="scoreboard">
       <div class="streak" id="streakVal">Streak 0</div>
@@ -1030,8 +1030,15 @@ function mod8(n){ return ((n%8)+8)%8; }
 function rnd(n){ return Math.floor(Math.random()*n); }
 function pick(arr){ return arr[rnd(arr.length)]; }
 function roundNice(n){ return Math.max(1, Math.round(n)); }
+// Beginner quiz: at 2/2 every bet is an even number (8, 12, 16). Other stakes already use steps of 5.
+let EVEN_BETS = false;
+// Beginner quiz: at most this many players have chips in the pot, blinds included (0 = no limit).
+let MAX_LIVE = 0;
+// Quiz only: preflop pots for the level being quizzed (0 = use the training level).
+let PRE_OVERRIDE = 0;
+let MIN_LIVE = 0;
 function roundToStake(n, stake){
-  if(stake.key === '2-2') return Math.max(1, Math.round(n));
+  if(stake.key === '2-2') return EVEN_BETS ? Math.max(2, Math.round(n/2)*2) : Math.max(1, Math.round(n));
   const step = 5;
   return Math.max(step, Math.round(n/step)*step);
 }
@@ -1679,16 +1686,17 @@ function levelStack(stake, level){
   if(level === 2) return Math.max(drawEffStack(stake), drawEffStack(stake), drawEffStack(stake));
   return drawEffStack(stake);
 }
-function generateLevelScenario(stake, level, opts){
+function generateLevelCore(stake, level, opts){
   const def = TRAIN_LEVELS[level] || TRAIN_LEVELS[1];
   // a straddle uses up one of the three preflop raises, a double straddle two
-  const preTarget = Math.min(def.pre, 3 - (opts && opts.doubleStraddle ? 2 : (opts && opts.straddle ? 1 : 0)));
+  const preTarget = Math.min(PRE_OVERRIDE || def.pre, 3 - (opts && opts.doubleStraddle ? 2 : (opts && opts.straddle ? 1 : 0)));
   const cap = stake.bb * TRAIN_POT_CAP_BB;
   for(let r = 0; r < def.ladder.length; r++){
     const cfg = {pre:preTarget, streets:def.ladder[r]};
-    for(let t = 0; t < 90; t++){
+    for(let t = 0; t < (MAX_LIVE ? ((opts && opts.allIn) ? 300 : 4000) : 90); t++){
       const pre = dealPreflop(stake, opts, ()=>levelStack(stake, level), true);
       if(pre.log.filter(e=>e.quiz && !e.potQuiz).length !== preTarget) continue;
+      if(MAX_LIVE){ const nIn = pre.contributions.filter(v=>v>0).length; if(nIn > MAX_LIVE || nIn < MIN_LIVE) continue; }
       const sc = buildLevelRest(stake, pre, cfg);
       if(sc && sc.totalPot <= cap){ sc.levelRung = r; return sc; }
     }
@@ -1699,6 +1707,35 @@ function generateLevelScenario(stake, level, opts){
     if(sc.totalPot <= cap) return sc;
   }
   return generateWholeHandScenario(stake, opts);
+}
+
+// One set of rules for every level. The quiz and the Whole Hand training both call this, so dealers are
+// quizzed on exactly the hands they trained on.
+//   pre = pot-size bets preflop, min/max = players with chips in the pot (blinds included), even = even bets at 2/2.
+const LEVEL_RULES = {
+  1:{pre:1, min:0, max:3, even:true},
+  2:{pre:1, min:0, max:4, even:false},
+  3:{pre:2, min:3, max:4, even:false}
+};
+function generateLevelScenario(stake, level, opts){
+  opts = opts || {};
+  const R = LEVEL_RULES[level] || LEVEL_RULES[1];
+  // In training the dealer picks straddles and all-ins, so those extra players are allowed on top of the limit.
+  const extra = opts.train ? (opts.doubleStraddle ? 2 : (opts.straddle ? 1 : 0)) : 0;
+  const tries = [{allIn:!!opts.allIn, add:extra}];
+  if(opts.allIn) tries.push(opts.train ? {allIn:true, add:extra + 1} : {allIn:false, add:extra});
+  // training with all-ins on: if the player limit cannot be kept, keep the pots and drop only the limit
+  if(opts.train && opts.allIn) tries.push({allIn:true, add:99});
+  let sc = null;
+  try{
+    for(const a of tries){
+      EVEN_BETS = R.even; PRE_OVERRIDE = R.pre; MAX_LIVE = R.max + a.add; MIN_LIVE = R.min ? R.min : 0;
+      sc = generateLevelCore(stake, level, Object.assign({}, opts, {allIn:a.allIn}));
+      const n = new Set([sc.sbIdx, sc.bbIdx].concat(sc.log.filter(e=>e.seat!=null && e.amount>0).map(e=>e.seat))).size;
+      if(sc.levelRung !== undefined && n <= MAX_LIVE && n >= MIN_LIVE) break;
+    }
+  } finally { EVEN_BETS = false; MAX_LIVE = 0; MIN_LIVE = 0; PRE_OVERRIDE = 0; }
+  return sc;
 }
 
 function seatPos(i, rx, ry){
@@ -2074,7 +2111,7 @@ function dealHand(prebuilt){
   } else if(currentStreet === 'whole'){
     const straddleOn = document.getElementById('straddleToggle').checked;
     const dblStraddleOn = document.getElementById('doubleStraddleToggle').checked;
-    scenario = generateLevelScenario(currentStake, trainLevel, {straddle:straddleOn, doubleStraddle:dblStraddleOn, allIn:document.getElementById('allInToggle').checked});
+    scenario = generateLevelScenario(currentStake, trainLevel, {straddle:straddleOn, doubleStraddle:dblStraddleOn, allIn:document.getElementById('allInToggle').checked, train:true});
   } else {
     const straddleOn = document.getElementById('straddleToggle').checked;
     const dblStraddleOn = document.getElementById('doubleStraddleToggle').checked;
